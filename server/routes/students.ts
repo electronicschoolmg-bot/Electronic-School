@@ -1,4 +1,4 @@
-import {Router} from 'express';
+import {Router, type Response as ExpressResponse} from 'express';
 import type {InstallmentRule} from '../../shared/types.ts';
 import type {DbClient} from '../db/client.ts';
 import {
@@ -11,6 +11,7 @@ import {generateTemporaryPassword, hashPassword} from '../lib/crypto.ts';
 import {toUtf8BomCsv, validateStudentImportRows} from '../lib/csv.ts';
 import {computeFeeAccountPlanTerms, getSchoolLocalDateIso, isValidIsoDate} from '../lib/finance.ts';
 import {ExchangeRateError, resolvePaymentWithDocumentedRate} from '../lib/paymentCurrency.ts';
+import {peekRateLimit, recordRateLimitHit, type RateLimitRule} from '../lib/rateLimit.ts';
 import {
   type AuthenticatedRequest,
   requireAnyPermission,
@@ -30,9 +31,47 @@ const ALLOWED_PATCH_STATUS_TRANSITIONS: Record<string, readonly string[]> = {
   archived: ['archived'],
 };
 
+// حدود المحاولات لعمليات البحث والتحقق الخاصة بأولياء الأمور (لكل موظف)
+const GUARDIAN_LOOKUP_RULE: RateLimitRule = {max: 30, windowSeconds: 10 * 60};
+const GUARDIAN_VERIFY_FAIL_RULE: RateLimitRule = {max: 5, windowSeconds: 15 * 60};
+
 export function createStudentsRouter(db: DbClient, metrics: UsageMetrics): Router {
   const router = Router();
   const auth = requireAuth(db, metrics);
+
+  const guardianLookupKey = (actorId: number) => `guardian_lookup:user:${actorId}`;
+  const guardianVerifyFailKey = (actorId: number) => `guardian_verify_fail:user:${actorId}`;
+
+  function rateLimitMessage(retryAfterSeconds: number): string {
+    const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+    return `تم تجاوز عدد المحاولات المسموح به مؤقتاً. حاول مرة أخرى بعد ${minutes} دقيقة.`;
+  }
+
+  // يعيد true إذا حُجب الطلب (وأُرسل الرد 429)؛ وإلا يسجّل عملية البحث ويكمل
+  async function blockIfLookupLimited(actorId: number, res: ExpressResponse): Promise<boolean> {
+    const status = await peekRateLimit(db, guardianLookupKey(actorId), GUARDIAN_LOOKUP_RULE);
+    if (status.blocked) {
+      res.setHeader('Retry-After', String(status.retryAfterSeconds));
+      res.status(429).json({error: rateLimitMessage(status.retryAfterSeconds)});
+      return true;
+    }
+    await recordRateLimitHit(db, guardianLookupKey(actorId), GUARDIAN_LOOKUP_RULE);
+    return false;
+  }
+
+  async function blockIfVerifyLocked(actorId: number, res: ExpressResponse): Promise<boolean> {
+    const status = await peekRateLimit(db, guardianVerifyFailKey(actorId), GUARDIAN_VERIFY_FAIL_RULE);
+    if (status.blocked) {
+      res.setHeader('Retry-After', String(status.retryAfterSeconds));
+      res.status(429).json({error: rateLimitMessage(status.retryAfterSeconds)});
+      return true;
+    }
+    return false;
+  }
+
+  async function recordVerifyFailure(actorId: number): Promise<void> {
+    await recordRateLimitHit(db, guardianVerifyFailKey(actorId), GUARDIAN_VERIFY_FAIL_RULE);
+  }
 
   // Search & Filter Students
   router.get('/', auth, requirePermission('students.view'), async (req, res) => {
@@ -121,8 +160,9 @@ export function createStudentsRouter(db: DbClient, metrics: UsageMetrics): Route
     '/lookup-for-link',
     auth,
     requireAnyPermission(['guardians.edit', 'students.view']),
-    async (req, res) => {
+    async (req: AuthenticatedRequest, res) => {
       try {
+        if (await blockIfLookupLimited(req.actor!.id, res)) return;
         const studentCode = String(req.query.studentCode ?? '').trim();
         if (studentCode.length < 3) {
           return res.status(400).json({error: 'يرجى إدخال رمز الطالب الكامل للبحث.'});
@@ -963,8 +1003,9 @@ export function createStudentsRouter(db: DbClient, metrics: UsageMetrics): Route
     '/guardians/lookup',
     auth,
     requireAnyPermission(['guardians.view', 'guardians.edit', 'guardians.reset_auth']),
-    async (req, res) => {
+    async (req: AuthenticatedRequest, res) => {
       try {
+        if (await blockIfLookupLimited(req.actor!.id, res)) return;
         const phone = String(req.query.phone ?? '').replace(/\s+/g, '');
         if (!/^\+?\d{8,15}$/.test(phone)) {
           return res.status(400).json({error: 'يرجى إدخال رقم هاتف ولي أمر كامل وصالح للبحث.'});
@@ -992,6 +1033,7 @@ export function createStudentsRouter(db: DbClient, metrics: UsageMetrics): Route
   );
 
   async function verifyGuardianForSensitiveAuthAction(params: {
+    actorId: number;
     guardianId: number;
     identityVerified: boolean;
     verificationNote: string;
@@ -1001,6 +1043,10 @@ export function createStudentsRouter(db: DbClient, metrics: UsageMetrics): Route
     | {ok: false; status: number; error: string}
     | {ok: true; guardian: {id: number; full_name: string; phone: string}; linkedCodeMatched: string | null}
   > {
+    const lockStatus = await peekRateLimit(db, guardianVerifyFailKey(params.actorId), GUARDIAN_VERIFY_FAIL_RULE);
+    if (lockStatus.blocked) {
+      return {ok: false, status: 429, error: rateLimitMessage(lockStatus.retryAfterSeconds)};
+    }
     if (!params.identityVerified || params.verificationNote.length < 3) {
       return {
         ok: false,
@@ -1021,6 +1067,7 @@ export function createStudentsRouter(db: DbClient, metrics: UsageMetrics): Route
       return {ok: false, status: 403, error: 'حساب ولي الأمر معطل حالياً.'};
     }
     if (!params.expectedPhone || params.expectedPhone !== guardian.phone) {
+      await recordVerifyFailure(params.actorId);
       return {ok: false, status: 403, error: 'رقم الهاتف المؤكد لا يطابق السجل المطلوب.'};
     }
 
@@ -1037,6 +1084,7 @@ export function createStudentsRouter(db: DbClient, metrics: UsageMetrics): Route
 
     if (linkedCodes.length > 0) {
       if (!params.verifiedStudentCode || !linkedCodes.includes(params.verifiedStudentCode)) {
+        await recordVerifyFailure(params.actorId);
         return {
           ok: false,
           status: 403,
@@ -1065,6 +1113,7 @@ export function createStudentsRouter(db: DbClient, metrics: UsageMetrics): Route
         const verifiedStudentCode = String(req.body?.verifiedStudentCode ?? '').trim().toUpperCase();
 
         const verified = await verifyGuardianForSensitiveAuthAction({
+          actorId: req.actor!.id,
           guardianId,
           identityVerified,
           verificationNote,
@@ -1133,6 +1182,7 @@ export function createStudentsRouter(db: DbClient, metrics: UsageMetrics): Route
         }
 
         const verified = await verifyGuardianForSensitiveAuthAction({
+          actorId: req.actor!.id,
           guardianId,
           identityVerified,
           verificationNote,
@@ -1192,6 +1242,7 @@ export function createStudentsRouter(db: DbClient, metrics: UsageMetrics): Route
         if (!guardianId || !studentId || !identityVerified) {
           return res.status(400).json({error: 'يلزم تحديد الطالب وولي الأمر وتأكيد التحقق من صلة القرابة.'});
         }
+        if (await blockIfVerifyLocked(req.actor!.id, res)) return;
 
         const [gRes, sRes] = await Promise.all([
           db.query<{id: number; phone: string; is_active: boolean}>(
@@ -1219,11 +1270,13 @@ export function createStudentsRouter(db: DbClient, metrics: UsageMetrics): Route
         }
 
         if (!expectedGuardianPhone || expectedGuardianPhone !== gRes.rows[0].phone) {
+          await recordVerifyFailure(req.actor!.id);
           return res.status(403).json({error: 'رقم هاتف ولي الأمر المؤكد لا يطابق السجل المطلوب.'});
         }
 
         if (student.student_code) {
           if (!expectedStudentCode || expectedStudentCode !== String(student.student_code).trim().toUpperCase()) {
+            await recordVerifyFailure(req.actor!.id);
             return res.status(403).json({error: 'رمز الطالب المؤكد لا يطابق سجل الطالب المحدد.'});
           }
         } else {
@@ -1231,6 +1284,7 @@ export function createStudentsRouter(db: DbClient, metrics: UsageMetrics): Route
             return res.status(403).json({error: 'لا يمكن ربط طالب بدون رمز طالب دون صلاحية عرض الطلاب.'});
           }
           if (!expectedStudentName || expectedStudentName !== student.full_name.trim()) {
+            await recordVerifyFailure(req.actor!.id);
             return res.status(403).json({error: 'بيانات الطالب المحددة غير مطابقة.'});
           }
         }

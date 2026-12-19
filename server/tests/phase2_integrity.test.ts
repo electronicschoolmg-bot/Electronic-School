@@ -2138,4 +2138,121 @@ test('Least privilege: guardians directory separation, narrow lookups, server ve
   }
 });
 
+test('Least privilege: guardian lookups and failed identity checks are rate limited per staff user', async () => {
+  const {db, server, baseUrl, tokenFile, tempDir} = await startPhase2Server();
+  try {
+    const adminToken = await bootstrapAdmin(baseUrl, tokenFile);
+    const ov = await api(baseUrl, '/api/academic/overview', {token: adminToken});
+    const year1Id = ov.data.academicYears[0].id as number;
+    const stageId = ov.data.stages[0].id as number;
+    const grade1 = ov.data.grades.find((g: any) => g.stage_id === stageId && g.grade_number === 1);
+
+    const guardianPhone = '+249911008801';
+    const stuRes = await api(baseUrl, '/api/students', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        fullName: 'طالب اختبار حد المحاولات',
+        gender: 'male',
+        countryCode: 'SD',
+        academicYearId: year1Id,
+        stageId,
+        gradeId: grade1.id,
+        guardianName: 'ولي أمر اختبار الحد',
+        guardianPhone,
+        firstPayment: {
+          receivedAmount: 110000,
+          receivedCurrency: 'SDG',
+          paymentMethod: 'نقداً',
+          idempotencyKey: 'guard-rl-1',
+        },
+      },
+    });
+    assert.equal(stuRes.status, 201);
+    const conf = await api(baseUrl, `/api/finance/payments/${stuRes.data.pendingPayment.id}/confirm`, {
+      method: 'POST',
+      token: adminToken,
+      body: {},
+    });
+    assert.equal(conf.status, 200);
+    const profile = await api(baseUrl, `/api/students/${stuRes.data.student.id}`, {token: adminToken});
+    assert.equal(profile.status, 200);
+    const guardianId = profile.data.guardians[0].id as number;
+    const studentCode = profile.data.student.student_code as string;
+
+    const createAndLogin = async (email: string, fullName: string, permissions: string[]) => {
+      const u = await api(baseUrl, '/api/admin/users', {
+        method: 'POST',
+        token: adminToken,
+        body: {email, fullName, role: 'admin_employee', permissions},
+      });
+      assert.equal(u.status, 201);
+      const l = await api(baseUrl, '/api/auth/login', {
+        method: 'POST',
+        body: {mode: 'staff', email, password: u.data.temporaryPassword},
+      });
+      assert.equal(l.status, 200);
+      const ch = await api(baseUrl, '/api/auth/change-password', {
+        method: 'POST',
+        token: l.data.token,
+        body: {currentPassword: u.data.temporaryPassword, newPassword: 'GuardRl!2026'},
+      });
+      assert.equal(ch.status, 200);
+      return l.data.token as string;
+    };
+
+    const resetToken = await createAndLogin('rl.reset@school.test', 'مسؤول تحقق للحد', ['guardians.reset_auth']);
+    const editToken = await createAndLogin('rl.edit@school.test', 'معدل للحد', ['guardians.edit']);
+
+    // 1. Five wrong identity checks are allowed (403), then even the correct code is blocked (429)
+    const resetBody = (code: string) => ({
+      method: 'POST',
+      token: resetToken,
+      body: {
+        identityVerified: true,
+        verificationNote: 'محاولة اختبار حد المحاولات',
+        expectedPhone: guardianPhone,
+        verifiedStudentCode: code,
+      },
+    });
+    for (let i = 0; i < 5; i += 1) {
+      const bad = await api(baseUrl, `/api/students/guardians/${guardianId}/reset-password`, resetBody('ES-0000-00000'));
+      assert.equal(bad.status, 403);
+    }
+    const blockedCorrect = await api(
+      baseUrl,
+      `/api/students/guardians/${guardianId}/reset-password`,
+      resetBody(studentCode),
+    );
+    assert.equal(blockedCorrect.status, 429);
+    const resetAudits = await db.query<{cnt: string}>(
+      `SELECT COUNT(*)::text AS cnt FROM audit_logs WHERE action = 'admin_reset_guardian_password'`,
+    );
+    assert.equal(Number(resetAudits.rows[0].cnt), 0);
+
+    // 2. Thirty lookups are allowed, the 31st is blocked (429)
+    for (let i = 0; i < 30; i += 1) {
+      const lk = await api(baseUrl, '/api/students/lookup-for-link?studentCode=ES-9999-00001', {token: editToken});
+      assert.equal(lk.status, 200);
+      assert.equal(lk.data.student, null);
+    }
+    const lookupBlocked = await api(baseUrl, '/api/students/lookup-for-link?studentCode=ES-9999-00001', {
+      token: editToken,
+    });
+    assert.equal(lookupBlocked.status, 429);
+
+    // 3. Limits are per staff user: another user is not affected
+    const otherUserLookup = await api(
+      baseUrl,
+      `/api/students/guardians/lookup?phone=${encodeURIComponent(guardianPhone)}`,
+      {token: resetToken},
+    );
+    assert.equal(otherUserLookup.status, 200);
+  } finally {
+    server.close();
+    await db.close();
+    fs.rmSync(tempDir, {recursive: true, force: true});
+  }
+});
+
 

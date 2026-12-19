@@ -5,7 +5,11 @@ import path from 'node:path';
 import {createApp} from './server/app.ts';
 import {createDatabase} from './server/db/client.ts';
 import {seedBaselineConfig} from './server/db/seed.ts';
-import {assertProductionSecurityConfig, ensureRuntimeSessionSecret} from './server/lib/crypto.ts';
+import {
+  assertPersistentDatabaseConfigured,
+  assertProductionSecurityConfig,
+  ensureRuntimeSessionSecret,
+} from './server/lib/crypto.ts';
 import {ensureBootstrapSetupToken} from './server/routes/auth.ts';
 
 function resolveServerPort(): number {
@@ -25,6 +29,7 @@ function resolveServerPort(): number {
 async function startServer() {
   ensureRuntimeSessionSecret();
   assertProductionSecurityConfig();
+  assertPersistentDatabaseConfigured();
   let db: Awaited<ReturnType<typeof createDatabase>> | null = null;
   let vite: {close: () => Promise<void>} | null = null;
   let httpServer: ReturnType<ReturnType<typeof createApp>['listen']> | null = null;

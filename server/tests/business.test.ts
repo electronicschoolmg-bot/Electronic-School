@@ -8,6 +8,7 @@ import {createApp} from '../app.ts';
 import {createDatabase, type DbClient} from '../db/client.ts';
 import {seedBaselineConfig} from '../db/seed.ts';
 import {
+  assertPersistentDatabaseConfigured,
   assertProductionSecurityConfig,
   computeTotpCode,
   decryptJsonBackup,
@@ -2834,6 +2835,29 @@ test('finance.record_payment-only staff workflow: registration, same/foreign cur
     server.close();
     await db.close();
     fs.rmSync(tempDir, {recursive: true, force: true});
+  }
+});
+
+test('Production startup: assertPersistentDatabaseConfigured refuses an ephemeral database unless explicitly allowed', () => {
+  const env = (vars: Record<string, string>) => vars as unknown as NodeJS.ProcessEnv;
+  const originalWarn = console.warn;
+  console.warn = () => {};
+  try {
+    assert.equal(assertPersistentDatabaseConfigured(env({NODE_ENV: 'development'})).mode, 'not-production');
+    assert.equal(assertPersistentDatabaseConfigured(env({})).mode, 'not-production');
+    assert.throws(() => assertPersistentDatabaseConfigured(env({NODE_ENV: 'production'})), /DATABASE_URI/);
+    assert.throws(() => assertPersistentDatabaseConfigured(env({NODE_ENV: 'production', DATABASE_URI: '   '})));
+    assert.throws(() => assertPersistentDatabaseConfigured(env({NODE_ENV: 'production', ALLOW_EPHEMERAL_DB: 'yes'})));
+    assert.equal(
+      assertPersistentDatabaseConfigured(env({NODE_ENV: 'production', DATABASE_URI: 'postgres://user:pass@host/db'})).mode,
+      'external',
+    );
+    assert.equal(
+      assertPersistentDatabaseConfigured(env({NODE_ENV: 'production', ALLOW_EPHEMERAL_DB: 'true'})).mode,
+      'ephemeral-allowed',
+    );
+  } finally {
+    console.warn = originalWarn;
   }
 });
 

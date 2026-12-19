@@ -143,6 +143,31 @@ export function assertProductionSecurityConfig(): void {
   }
 }
 
+/**
+ * في الإنتاج: يرفض الإقلاع إذا لم تُضبط قاعدة بيانات دائمة (DATABASE_URI)،
+ * لأن القاعدة المدمجة (PGlite) تُحفظ على قرص مؤقت في الاستضافات السحابية وتضيع بياناتها عند إعادة النشر.
+ * للتجربة فقط يمكن ضبط ALLOW_EPHEMERAL_DB=true صراحةً.
+ */
+export function assertPersistentDatabaseConfigured(
+  env: NodeJS.ProcessEnv = process.env,
+): {mode: 'not-production' | 'external' | 'ephemeral-allowed'} {
+  if (env.NODE_ENV !== 'production') {
+    return {mode: 'not-production'};
+  }
+  if ((env.DATABASE_URI ?? '').trim().length > 0) {
+    return {mode: 'external'};
+  }
+  if ((env.ALLOW_EPHEMERAL_DB ?? '').trim().toLowerCase() === 'true') {
+    console.warn(
+      'تحذير: النظام يعمل بقاعدة بيانات مؤقتة (ALLOW_EPHEMERAL_DB=true). ستضيع كل البيانات عند إعادة النشر. للتجربة فقط.',
+    );
+    return {mode: 'ephemeral-allowed'};
+  }
+  throw new Error(
+    'Database configuration error: DATABASE_URI غير مضبوط في بيئة الإنتاج. اربط قاعدة PostgreSQL دائمة حتى لا تضيع بيانات المدرسة عند إعادة النشر. للتجربة فقط يمكن ضبط ALLOW_EPHEMERAL_DB=true.',
+  );
+}
+
 function getSessionSecret(): string {
   const configured = process.env.SESSION_SECRET?.trim();
   if (configured && configured.length > 0) {
