@@ -698,19 +698,27 @@ export function AttendanceView({actor}: AttendanceViewProps) {
 
             {/* Save Bar with Session Context */}
             {canManage && (
-              <div className="sticky bottom-[58px] z-10 -mx-4 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-4px_12px_rgba(15,23,42,0.06)] backdrop-blur sm:mx-0 sm:rounded-xl sm:border sm:bg-slate-50/95 sm:px-4 sm:py-3 sm:shadow-none lg:static lg:bg-slate-50 lg:backdrop-blur-none">
-                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0 space-y-0.5 text-xs text-slate-700">
-                    <div className="truncate font-semibold text-slate-900">{contextSummaryText}</div>
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]">
+              <div className="sticky bottom-[59px] z-10 -mx-4 border-t border-slate-200 bg-white/95 px-3 py-2 shadow-[0_-4px_12px_rgba(15,23,42,0.06)] backdrop-blur sm:mx-0 sm:rounded-xl sm:border sm:bg-slate-50/95 sm:px-4 sm:py-3 sm:shadow-none lg:static lg:bg-slate-50 lg:backdrop-blur-none">
+                <div className="flex flex-row items-center justify-between gap-2 sm:gap-2.5">
+                  <div className="min-w-0 flex-1 space-y-0.5 text-xs text-slate-700">
+                    <div className="hidden truncate font-semibold text-slate-900 sm:block">{contextSummaryText}</div>
+                    <div className="hidden flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] sm:flex">
                       <span className="text-emerald-800">حاضر: <strong className="font-mono-num">{summaryCounts.present}</strong></span>
                       <span className="text-rose-800">غائب: <strong className="font-mono-num">{summaryCounts.absent}</strong></span>
                       <span className="text-amber-800">متأخر: <strong className="font-mono-num">{summaryCounts.late}</strong></span>
                       <span className="text-sky-800">بعذر: <strong className="font-mono-num">{summaryCounts.excused}</strong></span>
                     </div>
+                    <div className="truncate text-[11px] font-medium leading-tight text-slate-800 sm:hidden">
+                      غائب <strong className="font-mono-num text-rose-800">{summaryCounts.absent}</strong> • متأخر{' '}
+                      <strong className="font-mono-num text-amber-800">{summaryCounts.late}</strong> • من{' '}
+                      <strong className="font-mono-num">{students.length}</strong> طالب
+                    </div>
                     {searchQuery.trim() && (
-                      <div className="text-[11px] text-slate-500">
-                        الحفظ يشمل جميع طلاب الفصل ({students.length}) وليس نتائج البحث فقط.
+                      <div className="truncate text-[10px] leading-tight text-slate-500 sm:text-[11px]">
+                        <span className="sm:hidden">الحفظ للكل ({students.length})</span>
+                        <span className="hidden sm:inline">
+                          الحفظ يشمل جميع طلاب الفصل ({students.length}) وليس نتائج البحث فقط.
+                        </span>
                       </div>
                     )}
                   </div>
@@ -721,7 +729,11 @@ export function AttendanceView({actor}: AttendanceViewProps) {
                       setConfirmSaveOpen(true);
                     }}
                     disabled={!canOpenSave}
-                    className={buttonClasses('primary', 'lg', 'w-full shrink-0 sm:w-auto')}
+                    className={buttonClasses(
+                      'primary',
+                      'lg',
+                      'shrink-0 whitespace-nowrap max-sm:min-h-[42px] max-sm:px-3 max-sm:text-xs sm:w-auto',
+                    )}
                   >
                     {isUpdateMode ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
                     <span>
