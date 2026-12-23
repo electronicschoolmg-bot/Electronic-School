@@ -1,4 +1,5 @@
 import type {PermissionKey, SessionActor} from '../../shared/types';
+import {FEATURES} from './features';
 
 export type AdminTabKey =
   | 'dashboard'
@@ -77,6 +78,7 @@ function normalizePermissions(permissions: unknown): PermissionKey[] {
 }
 
 export function hasNavItemAccess(item: NavItemMeta, permissions: PermissionKey[]): boolean {
+  if (item.key === 'exams' && !FEATURES.exams) return false;
   if (!item.requiredAny || item.requiredAny.length === 0) return true;
   const safePermissions = normalizePermissions(permissions);
   return item.requiredAny.some((p) => safePermissions.includes(p));

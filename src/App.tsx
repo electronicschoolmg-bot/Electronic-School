@@ -5,6 +5,7 @@ import {type AdminTabKey, Layout} from './components/Layout';
 import {Field} from './components/ui/Field';
 import {Modal} from './components/ui/Modal';
 import {apiRequest, setAuthToken} from './lib/api';
+import {FEATURES} from './lib/features';
 import {buttonClasses, inputClasses, toUserFriendlyErrorMessage} from './lib/ui';
 import {AcademicView} from './views/AcademicView';
 import {AttendanceView} from './views/AttendanceView';
@@ -58,6 +59,16 @@ export default function App() {
   useEffect(() => {
     void refreshNotificationsCount();
   }, [refreshNotificationsCount]);
+
+  useEffect(() => {
+    if (!FEATURES.exams && activeTab === 'exams') {
+      setActiveTab('dashboard');
+    }
+  }, [activeTab]);
+
+  const handleSelectTab = useCallback((tab: AdminTabKey) => {
+    setActiveTab(!FEATURES.exams && tab === 'exams' ? 'dashboard' : tab);
+  }, []);
 
   const handleLogout = async () => {
     try {
@@ -195,18 +206,20 @@ export default function App() {
       <Layout
         actor={actor}
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={handleSelectTab}
         unreadNotifications={unreadNotifications}
         onLogout={() => void handleLogout()}
         onOpenTotpModal={() => void handleOpenTotpModal()}
       >
-        {activeTab === 'dashboard' && <DashboardView actor={actor} onNavigate={setActiveTab} />}
+        {(activeTab === 'dashboard' || (!FEATURES.exams && activeTab === 'exams')) && (
+          <DashboardView actor={actor} onNavigate={handleSelectTab} />
+        )}
         {activeTab === 'students' && <StudentsView actor={actor} />}
         {activeTab === 'guardians' && <GuardiansView actor={actor} />}
         {activeTab === 'academic' && <AcademicView actor={actor} />}
         {activeTab === 'finance' && <FinanceView actor={actor} />}
         {activeTab === 'attendance' && <AttendanceView actor={actor} />}
-        {activeTab === 'exams' && <ExamsView actor={actor} />}
+        {FEATURES.exams && activeTab === 'exams' && <ExamsView actor={actor} />}
         {activeTab === 'communications' && (
           <CommunicationsView actor={actor} onNotificationsChanged={() => void refreshNotificationsCount()} />
         )}

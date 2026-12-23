@@ -25,6 +25,7 @@ import {AlertBanner} from '../components/ui/AlertBanner';
 import {ConfirmDialog} from '../components/ui/ConfirmDialog';
 import {Field} from '../components/ui/Field';
 import {apiRequest} from '../lib/api';
+import {FEATURES} from '../lib/features';
 import {formatBytes, formatDateAr, getLocalDateIso} from '../lib/format';
 import {buttonClasses, inputClasses, toUserFriendlyErrorMessage} from '../lib/ui';
 
@@ -429,7 +430,9 @@ export function SystemAdminView({actor, onRestoreCompleted}: SystemAdminViewProp
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                 <div className="mb-2 text-xs font-bold text-slate-700">تخصيص صلاحيات الموظف الإداري:</div>
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-                  {(Object.entries(PERMISSION_LABELS_AR) as Array<[PermissionKey, string]>).map(([k, label]) => (
+                  {(Object.entries(PERMISSION_LABELS_AR) as Array<[PermissionKey, string]>)
+                    .filter(([k]) => FEATURES.exams || (k !== 'exams.view' && k !== 'exams.manage'))
+                    .map(([k, label]) => (
                     <label key={k} className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-700">
                       <input
                         type="checkbox"

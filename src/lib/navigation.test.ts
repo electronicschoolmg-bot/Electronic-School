@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DEFAULT_ROLE_PERMISSIONS, type PermissionKey} from '../../shared/types';
+import {FEATURES} from './features';
 import {
   getMobileBottomShortcuts,
   getVisibleNavItems,
@@ -55,7 +56,7 @@ test('academic_supervisor gets dashboard, students, and attendance as 3 mobile s
     shortcuts.map((s) => s.key),
     ['dashboard', 'students', 'attendance'],
   );
-  assert.equal(isMoreButtonActive('exams', shortcuts), true);
+  assert.equal(isMoreButtonActive('communications', shortcuts), true);
   assert.equal(isMoreButtonActive('academic', shortcuts), true);
 });
 
@@ -188,4 +189,25 @@ test('sub-permissions unlock finance, academic, and guardians tabs even without 
   assert.ok(getVisibleNavItems(['academic.manage']).some((i) => i.key === 'academic'));
   assert.ok(getVisibleNavItems(['guardians.edit']).some((i) => i.key === 'guardians'));
   assert.ok(getVisibleNavItems(['guardians.reset_auth']).some((i) => i.key === 'guardians'));
+});
+
+test('exams never appears in nav or mobile shortcuts for any role when FEATURES.exams is false', () => {
+  assert.ok(NAV_ITEMS_META.some((i) => i.key === 'exams'));
+  const roles = ['super_admin', 'accountant', 'academic_supervisor', 'admin_employee'] as const;
+  if (!FEATURES.exams) {
+    for (const role of roles) {
+      const permissions = DEFAULT_ROLE_PERMISSIONS[role];
+      const visibleKeys = getVisibleNavItems(permissions).map((i) => i.key);
+      const shortcutKeys = getMobileBottomShortcuts({role, permissions}).map((i) => i.key);
+      assert.equal(visibleKeys.includes('exams'), false, `${role} should not see exams in nav`);
+      assert.equal(shortcutKeys.includes('exams'), false, `${role} should not see exams in shortcuts`);
+    }
+    const examsOnlyVisible = getVisibleNavItems(['exams.view', 'exams.manage']).map((i) => i.key);
+    assert.equal(examsOnlyVisible.includes('exams'), false);
+    const examsOnlyShortcuts = getMobileBottomShortcuts({
+      role: 'admin_employee',
+      permissions: ['exams.view', 'exams.manage'],
+    }).map((i) => i.key);
+    assert.equal(examsOnlyShortcuts.includes('exams'), false);
+  }
 });

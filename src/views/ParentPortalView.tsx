@@ -16,6 +16,7 @@ import type {SessionActor} from '../../shared/types';
 import {PWAInstallButton} from '../components/PWAInstallButton';
 import {ReceiptModal} from '../components/ReceiptModal';
 import {apiRequest} from '../lib/api';
+import {FEATURES} from '../lib/features';
 import {ATTENDANCE_STATUS_AR, formatDateAr, formatMoney, STUDENT_STATUS_AR} from '../lib/format';
 
 interface ParentPortalViewProps {
@@ -50,6 +51,12 @@ export function ParentPortalView({actor, onLogout}: ParentPortalViewProps) {
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
+
+  useEffect(() => {
+    if (!FEATURES.exams && childTab === 'exams') {
+      setChildTab('finance');
+    }
+  }, [childTab]);
 
   useEffect(() => {
     if (!selectedChildId) {
@@ -180,7 +187,9 @@ export function ParentPortalView({actor, onLogout}: ParentPortalViewProps) {
                   {key: 'attendance', label: 'الحضور والغياب', icon: CalendarCheck},
                   {key: 'exams', label: 'النتائج', icon: Award},
                   {key: 'schedule', label: 'الجدول والروابط', icon: BookOpen},
-                ].map((t) => {
+                ]
+                  .filter((t) => FEATURES.exams || t.key !== 'exams')
+                  .map((t) => {
                   const Icon = t.icon;
                   return (
                     <button
@@ -437,7 +446,7 @@ export function ParentPortalView({actor, onLogout}: ParentPortalViewProps) {
               </div>
             )}
 
-            {childTab === 'exams' && (
+            {FEATURES.exams && childTab === 'exams' && (
               <div className="space-y-4">
                 {childDetail.exams.length === 0 ? (
                   <p className="py-6 text-center text-sm text-slate-500">لا توجد نتائج امتحانات منشورة بعد.</p>
